@@ -313,9 +313,7 @@ class BatchLipNorm(nn.Module, ScaledLipschitzModule):
         var = torch.where(var < self.eps, torch.ones_like(var), var)
         if not training:
             # unit variance when asked before a step
-            var = torch.where(
-                self.running_num_batches == 0, torch.ones_like(var), var
-            )
+            var = torch.where(self.running_num_batches == 0, torch.ones_like(var), var)
         return var
 
     def get_scaling(self, training: bool = False):

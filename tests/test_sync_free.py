@@ -4,6 +4,7 @@
 # CRIAQ and ANITI - https://www.deel.ai/
 # =====================================================================================
 """Hot paths must not read device values on the host (a sync on GPU)."""
+
 import pytest
 import torch
 
