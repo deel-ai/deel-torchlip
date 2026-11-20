@@ -29,22 +29,87 @@ import torch.nn as nn
 import torch.nn.utils.parametrize as parametrize
 
 from ..normalizers import bjorck_normalization
+from ..normalizers import DEFAULT_BJORCK_MARGIN
+from ..normalizers import DEFAULT_BJORCK_RECHECK
 from ..normalizers import DEFAULT_EPS_BJORCK
+from ..normalizers import DEFAULT_MAXITER_BJORCK
 
 
 class _BjorckNorm(nn.Module):
-    def __init__(self, weight: torch.Tensor, eps: float) -> None:
+    def __init__(
+        self,
+        weight: torch.Tensor,
+        eps: float,
+        recheck_every: int = DEFAULT_BJORCK_RECHECK,
+        margin: int = DEFAULT_BJORCK_MARGIN,
+    ) -> None:
         super().__init__()
         self.eps = eps
+        self.recheck_every = recheck_every
+        self.margin = margin
+        # Iteration count found by the last convergence test. In between tests
+        # this count (plus ``margin`` iterations, which absorb the slow drift of
+        # the weights since Bjorck converges quadratically) is run without
+        # testing, avoiding one host/device synchronization per iteration.
+        # Not saved in the state_dict; reset when a state_dict is loaded.
+        self._n_iter = None
+        self._calls = 0
         self.register_buffer("_w_bjorck", weight.data)
 
     def forward(self, weight: torch.Tensor) -> torch.Tensor:
         if self.training:
-            w_bjorck = bjorck_normalization(weight, self.eps)
+            if self._n_iter is None or self._calls % max(self.recheck_every, 1) == 0:
+                w_bjorck, self._n_iter = bjorck_normalization(
+                    weight, self.eps, return_n_iter=True
+                )
+            else:
+                n_iter = min(self._n_iter + self.margin, DEFAULT_MAXITER_BJORCK)
+                w_bjorck = bjorck_normalization(weight, self.eps, n_iter=n_iter)
+            self._calls += 1
             self._w_bjorck = w_bjorck.data
         else:
             w_bjorck = self._w_bjorck
         return w_bjorck
+
+    def _load_from_state_dict(self, *args, **kwargs):
+        # new weights: test the convergence again at the next training call
+        self._n_iter = None
+        self._calls = 0
+        super()._load_from_state_dict(*args, **kwargs)
+
+
+def set_bjorck_recheck(
+    module: nn.Module,
+    recheck_every: int,
+    margin: int = DEFAULT_BJORCK_MARGIN,
+) -> nn.Module:
+    r"""
+    Set how often the Bjorck parametrizations of ``module`` test convergence.
+
+    The convergence test of :py:func:`deel.torchlip.normalizers.bjorck_normalization`
+    reads a device value on the host at each iteration, i.e. one host/device
+    synchronization per iteration and per layer. With ``recheck_every = N``, the
+    test runs every N training calls only; in between, the last tested iteration
+    count plus ``margin`` iterations are run without any synchronization (the
+    margin absorbs the slow drift of the weights: Bjorck converges quadratically).
+    The 1-Lipschitz bound never depends on convergence; orthogonality may be
+    slightly less tight between two tests. ``recheck_every = 1`` (the default)
+    restores the exact behaviour. The count is tested again after a
+    ``load_state_dict``.
+
+    Args:
+        module: model whose Bjorck parametrizations are configured.
+        recheck_every: number of training calls between two convergence tests.
+        margin: extra iterations run on top of the last tested count.
+
+    Returns:
+        The module.
+    """
+    for m in module.modules():
+        if isinstance(m, _BjorckNorm):
+            m.recheck_every = recheck_every
+            m.margin = margin
+    return module
 
 
 def bjorck_norm(
