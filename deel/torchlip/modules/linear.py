@@ -34,6 +34,9 @@ from ..utils import frobenius_norm
 from .module import LipschitzModule
 
 
+DEFAULT_N_POWER_ITERATIONS_TORCH = 3
+
+
 class SpectralLinear(torch.nn.Linear, LipschitzModule):
     def __init__(
         self,
@@ -85,6 +88,7 @@ class SpectralLinear(torch.nn.Linear, LipschitzModule):
         spectral_norm(
             self,
             name="weight",
+            n_power_iterations=DEFAULT_N_POWER_ITERATIONS_TORCH,
             eps=eps_spectral,
         )
         if eps_bjorck is not None:  # discard the bjorck norm if None
