@@ -39,8 +39,15 @@ DEFAULT_EPS_SPECTRAL = 1e-3
 DEFAULT_EPS_BJORCK = 1e-3
 DEFAULT_MAXITER_BJORCK = 15
 DEFAULT_MAXITER_SPECTRAL = 10
+DEFAULT_N_POWER_ITERATIONS_TORCH = 3
 DEFAULT_BETA = 0.5
 DEFAULT_BJORK_DETACH = 4
+# Number of training calls between two convergence tests of a Bjorck
+# parametrization (1: test at every call, the exact behaviour), and extra
+# iterations run on top of the last tested count in between; see
+# :py:func:`deel.torchlip.utils.bjorck_norm.set_bjorck_recheck`.
+DEFAULT_BJORCK_RECHECK = 1
+DEFAULT_BJORCK_MARGIN = 1
 
 
 def bjorck_normalization(
@@ -48,7 +55,9 @@ def bjorck_normalization(
     eps: float = DEFAULT_EPS_BJORCK,
     beta: float = DEFAULT_BETA,
     maxiter: int = DEFAULT_MAXITER_BJORCK,
-) -> torch.Tensor:
+    n_iter: Optional[int] = None,
+    return_n_iter: bool = False,
+):
     r"""
     Apply Bjorck normalization on the kernel as per
 
@@ -68,9 +77,15 @@ def bjorck_normalization(
         eps (float): epsilon stopping criterion: norm(wt - wt-1) must be less than eps
         beta (float): beta used in each iteration, must be in the interval ]0, 0.5]
         maxiter (int): maximum number of iterations for the algorithm
+        n_iter (int, optional): if given, run exactly ``n_iter`` iterations without
+            the convergence test. The test reads a device value on the host at each
+            iteration (a host/device synchronization); skipping it gives the same
+            result as the tested loop when ``n_iter`` is the count that loop found.
+        return_n_iter (bool): also return the number of iterations performed.
 
     Returns:
-        The weights :math:`\overline{W}` after Bjorck normalization.
+        The weights :math:`\overline{W}` after Bjorck normalization, and the number
+        of iterations performed if ``return_n_iter`` is True.
     """
 
     def cond(w, old_w):
@@ -83,8 +98,10 @@ def bjorck_normalization(
     def body_rows(w):
         return torch.mm(torch.mm(w, w.t()), w)
 
-    def body(w, fct, iter):
-        if maxiter - iter >= DEFAULT_BJORK_DETACH:
+    def body(w, fct, k):
+        # k is the 0-based iteration index: gradients flow through the cubic
+        # term of the first DEFAULT_BJORK_DETACH iterations only.
+        if k >= DEFAULT_BJORK_DETACH:
             return (1.0 + beta) * w - beta * fct(w).detach()
         w = (1.0 + beta) * w - beta * fct(w)
         return w
@@ -98,16 +115,22 @@ def bjorck_normalization(
     else:
         body_fct = body_rows
 
-    done = False
-    iter = maxiter
-
-    while not done:
-        old_w = w_mat
-        w_mat = body(w_mat, body_fct, iter)
-        iter -= 1
-        done = (not cond(w_mat, old_w)) or (iter <= 0)
+    if n_iter is None:
+        k = 0
+        done = False
+        while not done:
+            old_w = w_mat
+            w_mat = body(w_mat, body_fct, k)
+            k += 1
+            done = (not cond(w_mat, old_w)) or (k >= maxiter)
+    else:
+        for k in range(n_iter):
+            w_mat = body(w_mat, body_fct, k)
+        k = n_iter
 
     w = w_mat.reshape(shape)
+    if return_n_iter:
+        return w, k
     return w
 
 

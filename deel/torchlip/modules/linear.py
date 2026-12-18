@@ -28,8 +28,10 @@ import torch
 from torch.nn.utils.parametrizations import spectral_norm
 
 from ..utils import bjorck_norm
-from ..normalizers import DEFAULT_EPS_BJORCK
-from ..normalizers import DEFAULT_EPS_SPECTRAL
+from ..normalizers import (
+    DEFAULT_EPS_BJORCK,
+    DEFAULT_N_POWER_ITERATIONS_TORCH,
+)
 from ..utils import frobenius_norm
 from .module import LipschitzModule
 
@@ -41,7 +43,7 @@ class SpectralLinear(torch.nn.Linear, LipschitzModule):
         out_features: int,
         bias: bool = True,
         k_coef_lip: float = 1.0,
-        eps_spectral: int = DEFAULT_EPS_SPECTRAL,
+        niter_spectral: int = DEFAULT_N_POWER_ITERATIONS_TORCH,
         eps_bjorck: int = DEFAULT_EPS_BJORCK,
     ):
         """
@@ -57,7 +59,7 @@ class SpectralLinear(torch.nn.Linear, LipschitzModule):
             out_features: Size of each output sample.
             bias: If ``False``, the layer will not learn an additive bias.
             k_coef_lip: Lipschitz constant to ensure.
-            eps_spectral: stopping criterion for the iterative power algorithm.
+            niter_spectral: number of power iterations to calculate spectral norm.
             eps_bjorck: stopping criterion Bjorck algorithm (DEFAULT_EPS_BJORCK),
              to discard Bjorck projection (1-Lip only) set this parameter to None.
 
@@ -82,11 +84,7 @@ class SpectralLinear(torch.nn.Linear, LipschitzModule):
         if self.bias is not None:
             self.bias.data.fill_(0.0)
 
-        spectral_norm(
-            self,
-            name="weight",
-            eps=eps_spectral,
-        )
+        spectral_norm(self, name="weight", n_power_iterations=niter_spectral)
         if eps_bjorck is not None:  # discard the bjorck norm if None
             bjorck_norm(self, name="weight", eps=eps_bjorck)
         self.apply_lipschitz_factor()
