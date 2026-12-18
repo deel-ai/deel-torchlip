@@ -31,7 +31,7 @@ from torch.nn.utils.parametrizations import spectral_norm
 
 from ..utils import bjorck_norm
 from ..normalizers import DEFAULT_EPS_BJORCK
-from ..normalizers import DEFAULT_EPS_SPECTRAL
+from ..normalizers import DEFAULT_EPS_SPECTRAL, DEFAULT_N_POWER_ITERATIONS_TORCH
 from ..utils import frobenius_norm
 from ..utils import lconv_norm
 from .unconstrained import PadConv1d, PadConv2d
@@ -108,6 +108,7 @@ class SpectralConv1d(PadConv1d, LipschitzModule):
         spectral_norm(
             self,
             name="weight",
+            n_power_iterations=DEFAULT_N_POWER_ITERATIONS_TORCH,
             eps=eps_spectral,
         )
         if eps_bjorck is not None:  # discard the bjorck norm if None
@@ -191,6 +192,7 @@ class SpectralConv2d(PadConv2d, LipschitzModule):
         spectral_norm(
             self,
             name="weight",
+            n_power_iterations=DEFAULT_N_POWER_ITERATIONS_TORCH,
             eps=eps_spectral,
         )
         if eps_bjorck is not None:  # discard the bjorck norm if None
@@ -325,6 +327,7 @@ class SpectralConvTranspose2d(torch.nn.ConvTranspose2d, LipschitzModule):
         spectral_norm(
             self,
             name="weight",
+            n_power_iterations=DEFAULT_N_POWER_ITERATIONS_TORCH,
             eps=eps_spectral,
         )
         if eps_bjorck is not None:  # discard the bjorck norm if None

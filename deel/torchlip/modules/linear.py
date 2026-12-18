@@ -29,7 +29,7 @@ from torch.nn.utils.parametrizations import spectral_norm
 
 from ..utils import bjorck_norm
 from ..normalizers import DEFAULT_EPS_BJORCK
-from ..normalizers import DEFAULT_EPS_SPECTRAL
+from ..normalizers import DEFAULT_EPS_SPECTRAL, DEFAULT_N_POWER_ITERATIONS_TORCH
 from ..utils import frobenius_norm
 from .module import LipschitzModule
 
@@ -85,6 +85,7 @@ class SpectralLinear(torch.nn.Linear, LipschitzModule):
         spectral_norm(
             self,
             name="weight",
+            n_power_iterations=DEFAULT_N_POWER_ITERATIONS_TORCH,
             eps=eps_spectral,
         )
         if eps_bjorck is not None:  # discard the bjorck norm if None
