@@ -24,18 +24,17 @@
 # rights reserved. DEEL is a research program operated by IVADO, IRT Saint Exupéry,
 # CRIAQ and ANITI - https://www.deel.ai/
 # =====================================================================================
+import warnings
+
 import numpy as np
 import torch
 from torch.nn.common_types import _size_2_t
 from torch.nn.utils.parametrizations import spectral_norm
 
-from ..utils import bjorck_norm
-from ..normalizers import DEFAULT_EPS_BJORCK
-from ..normalizers import DEFAULT_EPS_SPECTRAL
-from ..utils import frobenius_norm
-from ..utils import lconv_norm
-from .unconstrained import PadConv1d, PadConv2d
+from ..normalizers import DEFAULT_EPS_BJORCK, DEFAULT_N_POWER_ITERATIONS_TORCH
+from ..utils import bjorck_norm, frobenius_norm, lconv_norm
 from .module import LipschitzModule
+from .unconstrained import PadConv1d, PadConv2d
 
 
 class SpectralConv1d(PadConv1d, LipschitzModule):
@@ -51,7 +50,8 @@ class SpectralConv1d(PadConv1d, LipschitzModule):
         bias: bool = True,
         padding_mode: str = "zeros",
         k_coef_lip: float = 1.0,
-        eps_spectral: int = DEFAULT_EPS_SPECTRAL,
+        niter_spectral: int = DEFAULT_N_POWER_ITERATIONS_TORCH,
+        eps_spectral=None,
         eps_bjorck: int = DEFAULT_EPS_BJORCK,
     ):
         """
@@ -80,13 +80,19 @@ class SpectralConv1d(PadConv1d, LipschitzModule):
             bias (bool, optional): If ``True``, adds a learnable bias to the
                 output.
             k_coef_lip: Lipschitz constant to ensure.
-            eps_spectral: stopping criterion for the iterative power algorithm.
+            niter_spectral: number of power iterations to calculate spectral norm.
+            eps_spectral: deprecated, will be removed in future version.
             eps_bjorck: stopping criterion Bjorck algorithm (DEFAULT_EPS_BJORCK),
              to discard Bjorck projection (1-Lip only) set this parameter to None.
 
         This documentation reuse the body of the original torch.nn.Conv1D doc.
         """
-
+        if eps_spectral is not None:
+            warnings.warn(
+                "'eps_spectral' is deprecated and will be removed in future version.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         PadConv1d.__init__(
             self,
             in_channels=in_channels,
@@ -105,11 +111,7 @@ class SpectralConv1d(PadConv1d, LipschitzModule):
         if self.bias is not None:
             self.bias.data.fill_(0.0)
 
-        spectral_norm(
-            self,
-            name="weight",
-            eps=eps_spectral,
-        )
+        spectral_norm(self, name="weight", n_power_iterations=niter_spectral)
         if eps_bjorck is not None:  # discard the bjorck norm if None
             bjorck_norm(self, name="weight", eps=eps_bjorck)
         lconv_norm(self)
@@ -132,7 +134,8 @@ class SpectralConv2d(PadConv2d, LipschitzModule):
         bias: bool = True,
         padding_mode: str = "zeros",
         k_coef_lip: float = 1.0,
-        eps_spectral: int = DEFAULT_EPS_SPECTRAL,
+        niter_spectral: int = DEFAULT_N_POWER_ITERATIONS_TORCH,
+        eps_spectral=None,
         eps_bjorck: int = DEFAULT_EPS_BJORCK,
     ):
         """
@@ -163,13 +166,19 @@ class SpectralConv2d(PadConv2d, LipschitzModule):
             bias (bool, optional): If ``True``, adds a learnable bias to the
                 output.
             k_coef_lip: Lipschitz constant to ensure.
-            eps_spectral: stopping criterion for the iterative power algorithm.
+            niter_spectral: number of power iterations to calculate spectral norm.
+            eps_spectral: deprecated, will be removed in future version.
             eps_bjorck: stopping criterion Bjorck algorithm (DEFAULT_EPS_BJORCK),
              to discard Bjorck projection (1-Lip only) set this parameter to None.
 
         This documentation reuse the body of the original torch.nn.Conv2D doc.
         """
-
+        if eps_spectral is not None:
+            warnings.warn(
+                "'eps_spectral' is deprecated and will be removed in future version.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         PadConv2d.__init__(
             self,
             in_channels=in_channels,
@@ -188,11 +197,7 @@ class SpectralConv2d(PadConv2d, LipschitzModule):
         if self.bias is not None:
             self.bias.data.fill_(0.0)
 
-        spectral_norm(
-            self,
-            name="weight",
-            eps=eps_spectral,
-        )
+        spectral_norm(self, name="weight", n_power_iterations=niter_spectral)
         if eps_bjorck is not None:  # discard the bjorck norm if None
             bjorck_norm(self, name="weight", eps=eps_bjorck)
         lconv_norm(self, name="weight")
@@ -271,7 +276,8 @@ class SpectralConvTranspose2d(torch.nn.ConvTranspose2d, LipschitzModule):
         bias (bool, optional): If ``True``, adds a learnable bias to the
             output.
         k_coef_lip: Lipschitz constant to ensure.
-        eps_spectral: stopping criterion for the iterative power algorithm.
+        niter_spectral: number of power iterations to calculate spectral norm.
+        eps_spectral: deprecated, will be removed in future version.
         eps_bjorck: stopping criterion Bjorck algorithm (DEFAULT_EPS_BJORCK),
          to discard Bjorck projection (1-Lip only) set this parameter to None.
 
@@ -294,9 +300,16 @@ class SpectralConvTranspose2d(torch.nn.ConvTranspose2d, LipschitzModule):
         device=None,
         dtype=None,
         k_coef_lip: float = 1.0,
-        eps_spectral: int = DEFAULT_EPS_SPECTRAL,
+        niter_spectral: int = DEFAULT_N_POWER_ITERATIONS_TORCH,
+        eps_spectral=None,
         eps_bjorck: int = DEFAULT_EPS_BJORCK,
     ) -> None:
+        if eps_spectral is not None:
+            warnings.warn(
+                "'eps_spectral' is deprecated and will be removed in future version.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         if dilation != 1:
             raise ValueError("SpectralConvTranspose2d does not support dilation rate")
         if output_padding not in [0, None]:
@@ -322,11 +335,7 @@ class SpectralConvTranspose2d(torch.nn.ConvTranspose2d, LipschitzModule):
         if self.bias is not None:
             self.bias.data.fill_(0.0)
 
-        spectral_norm(
-            self,
-            name="weight",
-            eps=eps_spectral,
-        )
+        spectral_norm(self, name="weight", n_power_iterations=niter_spectral)
         if eps_bjorck is not None:  # discard the bjorck norm if None
             bjorck_norm(self, name="weight", eps=eps_bjorck)
         lconv_norm(self, name="weight")

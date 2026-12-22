@@ -30,6 +30,7 @@ Contains utility functions.
 
 from .bjorck_norm import bjorck_norm
 from .bjorck_norm import remove_bjorck_norm
+from .bjorck_norm import set_bjorck_recheck
 from .frobenius_norm import frobenius_norm
 from .frobenius_norm import remove_frobenius_norm
 from .lconv_norm import lconv_norm
@@ -40,6 +41,7 @@ from .evaluate_lip_const import evaluate_lip_const
 __all__ = [
     "bjorck_norm",
     "remove_bjorck_norm",
+    "set_bjorck_recheck",
     "frobenius_norm",
     "remove_frobenius_norm",
     "lconv_norm",

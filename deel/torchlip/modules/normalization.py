@@ -178,6 +178,13 @@ class BatchLipNorm(nn.Module, ScaledLipschitzModule):
         self.local_num_elements: Optional[int] = None
 
         self._first = True
+        # host-side flag: running values accumulated (or loaded) since the
+        # last update_running_values
+        self._stats_pending = False
+
+    def _load_from_state_dict(self, *args, **kwargs):
+        super()._load_from_state_dict(*args, **kwargs)
+        self._stats_pending = True  # loaded running sums may need reducing
 
     def _infer_dim(self, x: torch.Tensor) -> tuple:
         if self.dim is None:
@@ -204,18 +211,34 @@ class BatchLipNorm(nn.Module, ScaledLipschitzModule):
         In eval mode reduce the running values to their mean
         and set the counter of batches to one
         (previous epoch will have a weight equivalent to one batch)
+
+        The buffers are only touched when training batches (or a loaded state)
+        are pending, tracked on the host, so a steady eval forward mutates
+        nothing (as required by torch.func transforms). The reduction itself is
+        branch-free on the device (no host/device synchronization): with at most
+        one accumulated batch, dividing by max(n, 1) and clamping n to 1 leave the
+        running values unchanged.
         """
-        if self.running_num_batches > 1:
-            self._batch_mean = None  # free some memory
-            self._batch_meansq = None
-            self._batch_count = None
-            self.running_sum_bmean /= self.running_num_batches
-            if self.normalize:
-                self.running_sum_bmeansq /= self.running_num_batches
-                self.total_num_samples = self.running_mean_sample_per_batches.clone()
-                self.running_mean_sample_per_batches /= self.running_num_batches
-            self.running_num_batches.zero_()
-            self.running_num_batches += 1
+        if not self._stats_pending:
+            return
+        self._stats_pending = False
+        self._batch_mean = None  # free some memory
+        self._batch_meansq = None
+        self._batch_count = None
+        num_batches = self.running_num_batches
+        divisor = num_batches.clamp_min(1)
+        self.running_sum_bmean /= divisor
+        if self.normalize:
+            self.running_sum_bmeansq /= divisor
+            self.total_num_samples.copy_(
+                torch.where(
+                    num_batches > 1,
+                    self.running_mean_sample_per_batches,
+                    self.total_num_samples,
+                )
+            )
+            self.running_mean_sample_per_batches /= divisor
+        self.running_num_batches.clamp_max_(1)
 
     def _get_mean_and_update(self, training: bool = False) -> torch.Tensor:
         """retrieve the batch mean in training mode
@@ -232,12 +255,15 @@ class BatchLipNorm(nn.Module, ScaledLipschitzModule):
         if training:
             return self._batch_mean
 
-        # eval mode: return running mean
-        # case asking for running mean before a step
-        if self.running_num_batches.item() == 0:
-            return torch.zeros_like(self.running_sum_bmean)
+        # eval mode: return running mean (zero when asked before a step),
+        # selected on the device to avoid a host/device synchronization
         # self.running_num_batches is set to 1 after update_running_values
-        return self.running_sum_bmean / self.running_num_batches
+        num_batches = self.running_num_batches
+        return torch.where(
+            num_batches > 0,
+            self.running_sum_bmean / num_batches.clamp_min(1),
+            torch.zeros_like(self.running_sum_bmean),
+        )
 
     def _get_var(self, training: bool = False) -> torch.Tensor:
         """retrieve the batch variance in training mode
@@ -265,22 +291,29 @@ class BatchLipNorm(nn.Module, ScaledLipschitzModule):
             var_factor = cur_sample_num / (cur_sample_num - 1)
             # num_batches = 1.0
         else:
-            if self.running_num_batches.item() == 0:
-                return torch.ones_like(self.running_sum_bmeansq)
             # rectified variance using running buffers:
             # var_sum is sum_on_epoch(x_i^2)/total_num_samples where
             # total_num_samples number of samples
             # variance =
             # (var_sum - (cur_mean*cur_mean))*total_num_samples/(total_num_samples-1)
-            cur_meansq = self.running_sum_bmeansq / self.running_num_batches
-            if self.total_num_samples.item() == 0:  # in case of update = False
-                self.total_num_samples = self.running_mean_sample_per_batches
-            total_num_samples = self.total_num_samples
+            # Conditions are evaluated on the device (no host/device sync).
+            num_batches = self.running_num_batches
+            cur_meansq = self.running_sum_bmeansq / num_batches.clamp_min(1)
+            # in case of update = False (no update_running_values yet): use the
+            # live sample count, as the former alias to that buffer did
+            total_num_samples = torch.where(
+                self.total_num_samples == 0,
+                self.running_mean_sample_per_batches,
+                self.total_num_samples,
+            )
             var_factor = total_num_samples / (total_num_samples - 1)
             # num_batches = self.running_num_batches
 
         var = (cur_meansq - (cur_mean * cur_mean)) * var_factor
-        var = torch.where(var < self.eps, torch.ones(var.shape).to(var.device), var)
+        var = torch.where(var < self.eps, torch.ones_like(var), var)
+        if not training:
+            # unit variance when asked before a step
+            var = torch.where(self.running_num_batches == 0, torch.ones_like(var), var)
         return var
 
     def get_scaling(self, training: bool = False):
@@ -305,7 +338,7 @@ class BatchLipNorm(nn.Module, ScaledLipschitzModule):
             if self.centering:
                 self._batch_mean = x.mean(dim=self.dim)
             else:
-                self._batch_mean = torch.zeros((self.num_features,)).to(x.device)
+                self._batch_mean = torch.zeros((self.num_features,), device=x.device)
 
             # compute local mean square (on batch of a single GPU)
             if self.normalize:
@@ -325,6 +358,7 @@ class BatchLipNorm(nn.Module, ScaledLipschitzModule):
             # Accumulate running mean, mean square and num elements over the epoch
             # use aggregated mean and mean square for multi GPU
             with torch.no_grad():
+                self._stats_pending = True
                 self.running_sum_bmean += aggregated_mean
                 self.running_num_batches += num_batches
                 if self.normalize:
