@@ -238,7 +238,7 @@ class BatchLipNorm(nn.Module, ScaledLipschitzModule):
                 )
             )
             self.running_mean_sample_per_batches /= divisor
-        num_batches.clamp_max_(1)
+        self.running_num_batches.clamp_max_(1)
 
     def _get_mean_and_update(self, training: bool = False) -> torch.Tensor:
         """retrieve the batch mean in training mode
